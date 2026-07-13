@@ -1,0 +1,9 @@
+# Local secrets — never commit real values
+/k8s/secret.yaml
+
+# Build / runtime artifacts
+/build/
+/output.log
+# stray `go build .` binary (named after the module/dir)
+/tesla-sungrow-charge-controller
+/tesla_sungrow_charge_controller

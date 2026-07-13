@@ -1,0 +1,22 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tesla-sungrow-charge-controller
+  namespace: tesla-sungrow-charge-controller
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: tesla-sungrow-charge-controller
+  template:
+    metadata:
+      labels:
+        app: tesla-sungrow-charge-controller
+    spec:
+      containers:
+        - name: tesla-sungrow-charge-controller
+          image: ghcr.io/guiguan/tesla-sungrow-charge-controller:latest
+          command: ["tesla-sungrow-charge-controller"]
+          envFrom:
+            - secretRef:
+                name: tesla-sungrow-charge-controller
