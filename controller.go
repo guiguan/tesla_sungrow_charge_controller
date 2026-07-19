@@ -8,7 +8,16 @@ import (
 	"github.com/rs/zerolog"
 )
 
-func runOnce(ctx context.Context, cfg config, history *chargeHistory, tessie *tessieClient) error {
+// controllerState carries what the regulator needs across iterations: the
+// rolling average, when the current session started (for the dwell window), and
+// the power we last commanded (to detect an in-progress ramp).
+type controllerState struct {
+	history        chargeHistory
+	chargingSince  time.Time
+	commandedWatts float64
+}
+
+func runOnce(ctx context.Context, cfg config, state *controllerState, tessie *tessieClient) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -47,9 +56,9 @@ func runOnce(ctx context.Context, cfg config, history *chargeHistory, tessie *te
 		return nil
 	}
 
-	target := calculateTargetPower(car, excess, cfg)
 	now := time.Now()
-	avg := history.addSample(now, target)
+	target := calculateTargetPower(car, excess, cfg, state.commandedWatts, state.chargingSince, now)
+	avg := state.history.addSample(now, target)
 
 	l = l.With().
 		Float64("avg_power_w", avg).
@@ -65,23 +74,36 @@ func runOnce(ctx context.Context, cfg config, history *chargeHistory, tessie *te
 		Float64("max_charge_power_w", car.MaxChargePowerWatts).
 		Msg("control charging")
 
+	started, stopped := false, false
+
 	if shouldStartCharging(avg, car, cfg) {
 		l.Info().Msg("start charging")
 		if err := tessie.startCharging(ctx, cfg.TeslaVIN); err != nil {
 			return errors.Wrap(err, "start charging")
 		}
+		state.chargingSince = now
+		started = true
 		l.Info().Msg("charging started")
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-time.After(3 * time.Second):
 		}
-	} else if shouldStopCharging(avg, car, cfg) {
+	} else if shouldStopCharging(avg, car, cfg, state.chargingSince, now) {
 		l.Info().Msg("stop charging")
 		if err := tessie.stopCharging(ctx, cfg.TeslaVIN); err != nil {
 			return errors.Wrap(err, "stop charging")
 		}
+		state.chargingSince = time.Time{}
+		stopped = true
 		l.Info().Msg("charging stopped")
+	}
+
+	// Commanding a parked, sleeping car wakes it for nothing and times out, so
+	// only push the current when a session is actually running.
+	if !chargeSessionActive(car, started, stopped) {
+		state.commandedWatts = 0
+		return nil
 	}
 
 	clamped := max(0, target)
@@ -90,19 +112,20 @@ func runOnce(ctx context.Context, cfg config, history *chargeHistory, tessie *te
 	if err := tessie.setChargePower(ctx, cfg.TeslaVIN, clamped, voltageSinglePhaseAU); err != nil {
 		return errors.Wrap(err, "set charge power")
 	}
+	state.commandedWatts = clamped
 	l.Info().Msg("charge power set")
 
 	return nil
 }
 
 func run(ctx context.Context, cfg config) error {
-	history := &chargeHistory{}
+	state := &controllerState{}
 	tessie := newTessieClient(cfg.TessieAuthToken)
 
 	l := zerolog.Ctx(ctx)
 
 	for {
-		if err := runOnce(ctx, cfg, history, tessie); err != nil {
+		if err := runOnce(ctx, cfg, state, tessie); err != nil {
 			if errors.Is(err, context.Canceled) {
 				return err
 			}

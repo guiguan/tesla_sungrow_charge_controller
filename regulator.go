@@ -2,6 +2,7 @@ package main
 
 import (
 	"math"
+	"time"
 )
 
 const (
@@ -19,9 +20,29 @@ func clamp(value, lo, hi float64) float64 {
 	return value
 }
 
-func calculateTargetPower(car carState, excess float64, cfg config) float64 {
+// isRamping reports whether the car has yet to reach the current we last asked
+// for. Tesla takes tens of seconds to slew, so during that window its reported
+// power reflects the old current, not the commanded one.
+func isRamping(car carState, commandedWatts float64) bool {
+	if commandedWatts <= 0 || car.ChargeVoltageV <= 0 {
+		return false
+	}
+	// setChargePower truncates to whole amps, so compare against what the car
+	// can actually settle at rather than the raw watt figure.
+	commandedAmps := math.Trunc(wattsToAmpsSinglePhase(commandedWatts, voltageSinglePhaseAU))
+	return car.ChargePowerWatts < ampsToWattsSinglePhase(commandedAmps, car.ChargeVoltageV)
+}
+
+func calculateTargetPower(car carState, excess float64, cfg config, commandedWatts float64, chargingSince, now time.Time) float64 {
 	current := 0.0
 	if car.IsCharging {
+		// Hold the setpoint until the car reaches it. Applying feedback mid-ramp
+		// reads our own command as a failure and winds the target down instead.
+		// Bounded by the dwell window so a car that never ramps still falls back
+		// to feedback control rather than drawing on indefinitely.
+		if isRamping(car, commandedWatts) && now.Sub(chargingSince) < cfg.MinChargeDwell {
+			return commandedWatts
+		}
 		current = car.ChargePowerWatts
 	}
 	available := excess - cfg.PowerBufferWatts
@@ -29,8 +50,29 @@ func calculateTargetPower(car carState, excess float64, cfg config) float64 {
 	return current + adjustment
 }
 
-func shouldStopCharging(avg float64, car carState, cfg config) bool {
-	return car.IsCharging && avg <= cfg.MinAvgPowerToContinue
+func shouldStopCharging(avg float64, car carState, cfg config, chargingSince, now time.Time) bool {
+	if !car.IsCharging {
+		return false
+	}
+	// Give a freshly started session time to ramp before judging it. A zero
+	// chargingSince (controller restarted mid-charge) reads as long elapsed.
+	if now.Sub(chargingSince) < cfg.MinChargeDwell {
+		return false
+	}
+	return avg <= cfg.MinAvgPowerToContinue
+}
+
+// chargeSessionActive reports whether a session is running once this
+// iteration's start/stop decisions are applied. The car state was fetched
+// before those commands were issued, so it cannot be trusted on its own.
+func chargeSessionActive(car carState, started, stopped bool) bool {
+	if started {
+		return true
+	}
+	if stopped {
+		return false
+	}
+	return car.IsCharging
 }
 
 func shouldStartCharging(avg float64, car carState, cfg config) bool {

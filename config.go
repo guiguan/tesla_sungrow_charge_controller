@@ -22,6 +22,7 @@ type config struct {
 	MaxDropWatts          float64
 	MinAvgPowerToStart    float64
 	MinAvgPowerToContinue float64
+	MinChargeDwell        time.Duration
 }
 
 var defaultConfig = config{
@@ -31,7 +32,8 @@ var defaultConfig = config{
 	MaxClimbWatts:         5000.0,
 	MaxDropWatts:          5000.0,
 	MinAvgPowerToStart:    800.0,
-	MinAvgPowerToContinue: 800.0,
+	MinAvgPowerToContinue: 700.0,
+	MinChargeDwell:        2 * time.Minute,
 }
 
 func loadConfig() (config, error) {
