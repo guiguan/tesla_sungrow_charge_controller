@@ -14,6 +14,10 @@ func testConfig() config {
 	cfg.MinAvgPowerToStart = 800.0
 	cfg.MinAvgPowerToContinue = 700.0
 	cfg.MinChargeDwell = 2 * time.Minute
+	// The expected values below were captured from the 2026-07-17/19 logs when
+	// the household buffer was 500 W. Pin it here so those regression numbers
+	// stay faithful to the real logs regardless of the production default.
+	cfg.PowerBufferWatts = 500.0
 	return cfg
 }
 

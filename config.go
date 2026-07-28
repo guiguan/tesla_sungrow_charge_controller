@@ -28,7 +28,7 @@ type config struct {
 var defaultConfig = config{
 	ModbusHostPort:        "127.0.0.1:502",
 	PollInterval:          30 * time.Second,
-	PowerBufferWatts:      500.0,
+	PowerBufferWatts:      300.0,
 	MaxClimbWatts:         5000.0,
 	MaxDropWatts:          5000.0,
 	MinAvgPowerToStart:    800.0,
